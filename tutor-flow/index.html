@@ -347,7 +347,7 @@
       <a href="https://chromewebstore.google.com/detail/ochafmbljgmbhefgkmiljfllpfhniimk" target="_blank" rel="noopener" style="font-size:15px;font-weight:600;color:#ffffff;background:#10595B;padding:14px 24px;border-radius:12px;text-decoration:none" style-hover="background:#0A3D3F;text-decoration:none">Get Tutor Flow</a>
       <a href="#features" style="font-size:15px;font-weight:600;color:#10595B;background:#FFFFFF;border:1px solid #E6DCCF;padding:14px 24px;border-radius:12px;text-decoration:none" style-hover="background:#F6EFE6;text-decoration:none">Try the demo</a>
     </div>
-    <p style="margin:0;font-size:13px;color:#6B6258">Free to use. Premium is free for 10 days, then $6.99 a month or $69.90 a year, and annual subscribers get two months free compared to monthly.</p>
+    <p style="margin:0;font-size:13px;color:#6B6258">Free to use. Premium is free for 10 days, then <sc-if value="{{ false }}">$6.99</sc-if><span class="sc-interp" children="{{ monthlyPrice }}"></span> a month or <sc-if value="{{ false }}">$69.90</sc-if><span class="sc-interp" children="{{ annualPrice }}"></span> a year<sc-if value="{{ false }}">, and annual subscribers get two months free compared to monthly</sc-if><span class="sc-interp" children="{{ savingClause }}"></span>.</p>
   </section>
 
   <section style="background:#0A3D3F;color:#F4FBFA">
@@ -703,7 +703,7 @@
       <div style="background:#ffffff;border:2px solid #10595B;border-radius:16px;padding:25px;display:flex;flex-direction:column;gap:14px">
         <div style="display:flex;align-items:baseline;justify-content:space-between;gap:12px">
           <span style="font-size:17px;font-weight:700">Premium</span>
-          <span style="font-size:14px;color:#6B6258">from $5.83 / month</span>
+          <span style="font-size:14px;color:#6B6258">from <sc-if value="{{ false }}">$5.83</sc-if><span class="sc-interp" children="{{ fromPrice }}"></span> / month</span>
         </div>
         <p style="margin:0;font-size:14px;line-height:1.5;color:#6B6258">Everything in Free, plus:</p>
         <ul style="margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:10px">
@@ -721,10 +721,10 @@
               <span style="font-size:17px;font-weight:700">Annual</span>
               <span style="{{ annualPillStyle }}"><sc-if value="{{ false }}">Two months free</sc-if><span class="sc-interp" children="{{ annualPillText }}"></span></span>
             </div>
-            <span style="font-size:14px;line-height:1.5;color:#6B6258"><s>$83.88</s> $69.90 per year</span>
+            <span style="font-size:14px;line-height:1.5;color:#6B6258"><sc-if value="{{ hasFullAnnualPrice }}" hidden><s><span class="sc-interp" children="{{ fullAnnualPrice }}"></span></s> </sc-if><sc-if value="{{ false }}"><s>$83.88</s> $69.90</sc-if><span class="sc-interp" children="{{ annualPrice }}"></span> per year</span>
           </div>
           <div style="display:flex;align-items:baseline;gap:4px;flex-shrink:0">
-            <span style="font-size:32px;font-weight:700;letter-spacing:-0.03em">$5.83</span>
+            <span style="font-size:32px;font-weight:700;letter-spacing:-0.03em"><sc-if value="{{ false }}">$5.83</sc-if><span class="sc-interp" children="{{ annualPerMonth }}"></span></span>
             <span style="font-size:15px;color:#6B6258">/ month</span>
           </div>
         </div>
@@ -739,7 +739,7 @@
             <span style="font-size:14px;line-height:1.5;color:#6B6258">Cancel whenever you like</span>
           </div>
           <div style="display:flex;align-items:baseline;gap:4px;flex-shrink:0">
-            <span style="font-size:32px;font-weight:700;letter-spacing:-0.03em">$6.99</span>
+            <span style="font-size:32px;font-weight:700;letter-spacing:-0.03em"><sc-if value="{{ false }}">$6.99</sc-if><span class="sc-interp" children="{{ monthlyPrice }}"></span></span>
             <span style="font-size:15px;color:#6B6258">/ month</span>
           </div>
         </div>
@@ -883,6 +883,95 @@ const CHECKOUT_LINKS = {
   annual: 'https://www.creem.io/payment/prod_f6bRaIlzmbIYTRPH77nHN',
   monthly: 'https://www.creem.io/payment/prod_10rEBZy5jCi1Aj4NiJ8Gco'
 };
+
+// ---------- Live prices ----------
+//
+// Prices come from the same license Worker the extension's popup asks, which
+// reads them from Creem. Change a price in the Creem dashboard and this page
+// follows within the Worker's cache window (an hour at most); neither this
+// page nor the extension needs a new release.
+//
+// The Worker answers POST /api/plans with amounts in cents, e.g.
+//   { plans: [{ plan: 'annual', price: 6990, currency: 'USD', interval: 'year' }, …] }
+// A plan whose Creem lookup failed comes back with price: null.
+//
+// FALLBACK_PLANS is what shows until that answer arrives, and for good if it
+// never does (Worker down, request blocked, slow network). It's the price the
+// static markup carries for readers without JavaScript, so keep the two in
+// step when a price changes -- though the page no longer depends on it being
+// current. Checkout links go to Creem products, so a stale fallback can show
+// an old number but can never charge one.
+const PLANS_URL = 'https://tutor-flow-license-server.native-flow-online.workers.dev/api/plans';
+const PLANS_TIMEOUT_MS = 8000;
+const FALLBACK_PLANS = {
+  annual: { price: 6990, currency: 'USD', interval: 'year' },
+  monthly: { price: 699, currency: 'USD', interval: 'month' }
+};
+const MONTH_WORDS = ['', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven'];
+
+function formatPrice(cents, currency) {
+  try {
+    return new Intl.NumberFormat('en-US', { style: 'currency', currency: currency || 'USD' }).format(cents / 100);
+  } catch (err) {
+    return '$' + (cents / 100).toFixed(2);
+  }
+}
+
+// Keeps a live plan only if it's a real price for the interval this slot
+// expects, so a mixed-up product in Creem can't put a yearly amount on the
+// monthly card. Anything else falls back to the default for that plan.
+function mergePlans(livePlans) {
+  const merged = { annual: FALLBACK_PLANS.annual, monthly: FALLBACK_PLANS.monthly };
+  (livePlans || []).forEach((entry) => {
+    const slot = entry && FALLBACK_PLANS[entry.plan];
+    if (!slot) return;
+    if (typeof entry.price !== 'number' || !(entry.price > 0)) return;
+    if (entry.interval !== slot.interval) return;
+    merged[entry.plan] = { price: entry.price, currency: entry.currency || slot.currency, interval: slot.interval };
+  });
+  return merged;
+}
+
+// How the annual plan compares with twelve monthly payments: "Two months free"
+// when it's a whole number of months cheaper (how the page has always sold
+// it), a percentage otherwise, nothing when annual isn't actually cheaper.
+function describeAnnualSaving(annual, monthly) {
+  if (annual.currency !== monthly.currency) return null;
+  const saving = monthly.price * 12 - annual.price;
+  if (saving <= 0) return null;
+  const months = saving / monthly.price;
+  const whole = Math.round(months);
+  if (whole >= 1 && whole <= 11 && Math.abs(months - whole) < 0.05) {
+    return { pill: MONTH_WORDS[whole][0].toUpperCase() + MONTH_WORDS[whole].slice(1) + ' month' + (whole === 1 ? '' : 's') + ' free', clause: ', and annual subscribers get ' + MONTH_WORDS[whole] + ' month' + (whole === 1 ? '' : 's') + ' free compared to monthly' };
+  }
+  const percent = Math.round((saving / (monthly.price * 12)) * 100);
+  if (percent < 1) return null;
+  return { pill: 'Save ' + percent + '%', clause: ', and annual subscribers save ' + percent + '% compared to monthly' };
+}
+
+// The JSON-LD offers are what search results read prices from, and crawlers
+// that run JavaScript see this update. Matched by offer name; the static copy
+// in the <head> is the fallback for the ones that don't.
+function syncStructuredData(plans) {
+  const prices = { 'Premium Annual': plans.annual, 'Premium Monthly': plans.monthly };
+  document.querySelectorAll('script[type="application/ld+json"]').forEach((el) => {
+    let data;
+    try { data = JSON.parse(el.textContent); } catch (err) { return; }
+    if (!data || !Array.isArray(data.offers)) return;
+    data.offers.forEach((offer) => {
+      const plan = prices[offer.name];
+      if (!plan) return;
+      const amount = (plan.price / 100).toFixed(2);
+      offer.price = amount;
+      offer.priceCurrency = plan.currency;
+      if (offer.priceSpecification) {
+        offer.priceSpecification.price = amount;
+        offer.priceSpecification.priceCurrency = plan.currency;
+      }
+    });
+    el.textContent = JSON.stringify(data, null, 2);
+  });
+}
 
 const EXPORTER_TRANSCRIPT_POOL = [
   '“I am so exciting for the trip next week.”',
@@ -1917,7 +2006,7 @@ function attachClipCaptions(video, host) {
 
 class Component extends DCLogic {
   state = {
-    taken: false, plan: null,
+    taken: false, plan: null, livePlans: null,
     blocks: [
       { id: 1, before: '“I think I want to buying a new laptop for my work.”', afterSrc: 'You could say you’re *thinking about getting* a new laptop for work.', exported: false },
       { id: 2, before: '“She don’t like doing homework so much.”', afterSrc: 'A more natural way to put it: she’s *not really a fan of* homework.', exported: false }
@@ -1945,6 +2034,7 @@ class Component extends DCLogic {
 
   componentDidMount() {
     this.demoVisible = true;
+    this.loadPlans();
     this.setupVideos();
     this.setupDemoVisibility();
     const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -1957,12 +2047,37 @@ class Component extends DCLogic {
   }
 
   componentWillUnmount() {
+    if (this.plansAbort) this.plansAbort.abort();
     clearTimeout(this.demoTimer);
     clearTimeout(this.toastTimer);
     if (this.videoObserver) this.videoObserver.disconnect();
     if (this.demoObserver) this.demoObserver.disconnect();
     document.removeEventListener('keydown', this.onDocKeyDown);
     window.removeEventListener('resize', this.onResize);
+  }
+
+  // ---------- live prices ----------
+
+  // A failure costs nothing visible: the page keeps the fallback prices it
+  // started with, and the console says why.
+  async loadPlans() {
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    this.plansAbort = controller;
+    const timer = controller ? setTimeout(() => controller.abort(), PLANS_TIMEOUT_MS) : null;
+    try {
+      const response = await fetch(PLANS_URL, { method: 'POST', signal: controller ? controller.signal : undefined });
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      const data = await response.json();
+      if (!data || !Array.isArray(data.plans)) throw new Error('unexpected response shape');
+      const plans = mergePlans(data.plans);
+      syncStructuredData(plans);
+      this.setState({ livePlans: data.plans });
+      console.info('[Tutor Flow][plans] loaded live prices', data.plans);
+    } catch (err) {
+      console.warn('[Tutor Flow][plans] using fallback prices:', err && err.message ? err.message : err);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
   // ---------- looping videos ----------
@@ -2289,6 +2404,11 @@ class Component extends DCLogic {
       padding: '4px 10px'
     });
 
+    const plans = mergePlans(this.state.livePlans);
+    const saving = describeAnnualSaving(plans.annual, plans.monthly);
+    const annualPerMonthCents = Math.round(plans.annual.price / 12);
+    const fmt = (plan) => formatPrice(plan.price, plan.currency);
+
     const blocksView = this.state.blocks.map((b) => {
       const editor = this.editorFor(b);
       return {
@@ -2325,8 +2445,17 @@ class Component extends DCLogic {
       monthlyCardStyle: card(plan === 'monthly'),
       annualPillStyle: pill(plan === 'annual'),
       monthlyPillStyle: pill(plan === 'monthly'),
-      annualPillText: plan === 'annual' ? 'Selected' : 'Two months free',
+      annualPillText: plan === 'annual' ? 'Selected' : (saving ? saving.pill : 'Billed yearly'),
       monthlyPillText: plan === 'monthly' ? 'Selected' : 'Flexible',
+      monthlyPrice: fmt(plans.monthly),
+      annualPrice: fmt(plans.annual),
+      // The crossed-out "what twelve months would cost", shown only when the
+      // annual plan really is the cheaper one.
+      hasFullAnnualPrice: !!saving,
+      fullAnnualPrice: formatPrice(plans.monthly.price * 12, plans.monthly.currency),
+      annualPerMonth: formatPrice(annualPerMonthCents, plans.annual.currency),
+      fromPrice: formatPrice(Math.min(annualPerMonthCents, plans.monthly.price), plans.monthly.currency),
+      savingClause: saving ? saving.clause : '',
       checkoutMonthly: plan === 'monthly',
       // Runs before the link's own navigation, so the checkout tab opens here
       // and the Web Store tab opens from the link itself.
